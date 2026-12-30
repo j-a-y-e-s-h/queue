@@ -1,0 +1,67 @@
+name: Validate Queue HTTP regression
+on:
+  push:
+    branches: [validate-queue-1037]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-22.04
+    container: ghcr.io/oca/oca-ci/py3.12-odoo20.0:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: original
+            modules: queue_job
+            expected: pass
+          - variant: original
+            modules: queue_job,website
+            expected: fail
+          - variant: patched
+            modules: queue_job
+            expected: pass
+          - variant: patched
+            modules: queue_job,website
+            expected: pass
+    name: ${{ matrix.variant }} - ${{ matrix.modules }}
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+          POSTGRES_DB: odoo
+    env:
+      INCLUDE: queue_job
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select baseline or patch
+        shell: bash
+        run: |
+          if [ "${{ matrix.variant }}" = original ]; then
+            git show 18e83f291360de89d852ac7a4dddc42d4a4ba4cb:queue_job/tests/test_run_job_controller_http.py > queue_job/tests/test_run_job_controller_http.py
+          fi
+          sha256sum queue_job/tests/test_run_job_controller_http.py
+          python -m py_compile queue_job/tests/test_run_job_controller_http.py
+      - run: oca_install_addons
+      - name: Run actual Odoo HTTP tests
+        shell: bash
+        run: |
+          set +e
+          odoo -d odoo -i "${{ matrix.modules }}" --db_host=postgres --db_user=odoo --db_password=odoo --without-demo=all --test-enable --test-tags /queue_job:TestRunJobHttp --stop-after-init 2>&1 | tee /tmp/queue-http.log
+          result=${PIPESTATUS[0]}
+          set -e
+          grep -F 'test_runjob_pins_default_env_to_superuser' /tmp/queue-http.log
+          grep -F 'test_runjob_without_updating_default_env_leaves_uid_none' /tmp/queue-http.log
+          if [ "${{ matrix.expected }}" = fail ]; then
+            test "$result" -ne 0
+            grep -F "KeyError: 'host_id'" /tmp/queue-http.log
+          else
+            test "$result" -eq 0
+            grep -E '0 failed, 0 error\(s\) of [2-9][0-9]* tests?' /tmp/queue-http.log
+          fi
