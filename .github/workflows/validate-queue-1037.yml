@@ -43,6 +43,7 @@ jobs:
       - name: Select baseline or patch
         shell: bash
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           if [ "${{ matrix.variant }}" = original ]; then
             git show 18e83f291360de89d852ac7a4dddc42d4a4ba4cb:queue_job/tests/test_run_job_controller_http.py > queue_job/tests/test_run_job_controller_http.py
           fi
